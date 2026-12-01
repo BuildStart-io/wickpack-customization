@@ -184,13 +184,6 @@ async function processMessage(
     supabase, supabaseUrl, supabaseServiceKey, userId, phoneNumber, senderName, sessionApiKey, corrId
   );
 
-
-  // Skip replying to media messages (images, PDFs, videos, etc.)
-  if (isMediaMessage) {
-    console.log(`[${corrId}] Media message (type: ${messageType}) from ${phoneNumber}, stored but not replying`);
-    return;
-  }
-
   // 2. Check if auto-responses are enabled
   mark("settings_start");
   const { data: settingsData } = await supabase
@@ -219,6 +212,82 @@ async function processMessage(
 
   if (takeoverData) {
     console.log(`[${corrId}] Chat with ${phoneNumber} is taken over, skipping AI`);
+    return;
+  }
+
+  // 3b. Automated bot / third-party notification filter
+  const msgLower = (messageText || "").toLowerCase();
+  const automatedBotSignatures = [
+    "you have a new reply from",
+    "welcome to lb finance",
+    "please select your preferred language",
+    "sharing my pickme flash",
+    "trip-tracking-api.pickme.lk",
+  ];
+  if (msgLower && automatedBotSignatures.some((sig) => msgLower.includes(sig))) {
+    console.log(`[${corrId}] Automated notification/bot signature detected from ${phoneNumber}, skipping reply`);
+    return;
+  }
+
+  // 3c. Rapid Loop Circuit Breaker (>= 4 outbound messages within 2 minutes -> auto-takeover)
+  const twoMinAgo = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+  const { count: recentOutboundCount } = await supabase
+    .from("conversations")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .eq("phone_number", phoneNumber)
+    .eq("direction", "outbound")
+    .gte("created_at", twoMinAgo);
+
+  if ((recentOutboundCount || 0) >= 4) {
+    console.warn(`[${corrId}] Rapid loop protection triggered for ${phoneNumber} (${recentOutboundCount} outbound msgs in 2m). Enabling auto-takeover.`);
+    await supabase
+      .from("chat_takeovers")
+      .upsert(
+        { user_id: userId, phone_number: phoneNumber, is_taken_over: true, updated_at: new Date().toISOString() },
+        { onConflict: "user_id,phone_number" }
+      );
+    return;
+  }
+
+  // 3d. Smart Media / Sample Photo / Artwork PDF Acknowledgment (with 5-min cooldown)
+  if (isMediaMessage) {
+    const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+    const { count: recentAnyOutbound } = await supabase
+      .from("conversations")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", userId)
+      .eq("phone_number", phoneNumber)
+      .eq("direction", "outbound")
+      .gte("created_at", fiveMinAgo);
+
+    if ((recentAnyOutbound || 0) > 0) {
+      console.log(`[${corrId}] Media message (${messageType}) from ${phoneNumber}, skipping ack due to 5-min cooldown`);
+      return;
+    }
+
+    let ackMessage: string | null = null;
+    if (messageType === "image" || messageType === "document") {
+      ackMessage = "Thank you for sharing your image/artwork! Please share your required size & quantity, or talk directly with our sales agent (+94 33 22 57592 / +94 71 777 6010) so our team can review it.";
+    } else if (messageType === "ptt" || messageType === "audio") {
+      ackMessage = "Sorry, our automated assistant cannot listen to voice notes. Please type your inquiry or talk with our sales agent at +94 33 22 57592 / +94 71 777 6010.";
+    }
+
+    if (ackMessage) {
+      await supabase.from("conversations").insert({
+        phone_number: phoneNumber,
+        message: ackMessage,
+        direction: "outbound",
+        message_type: "text",
+        metadata: { type: "media_ack", correlationId: corrId },
+        user_id: userId,
+      });
+      mark("send_start");
+      await sendWhatsApp(supabaseUrl, supabaseServiceKey, phoneNumber, ackMessage, null, sessionApiKey);
+      mark("send_end");
+    } else {
+      console.log(`[${corrId}] Media message (type: ${messageType}) from ${phoneNumber}, stored silently`);
+    }
     return;
   }
 
@@ -264,7 +333,7 @@ async function processMessage(
         message: messageText,
         phoneNumber,
         senderName,
-        conversationHistory: conversationHistory?.reverse() || [],
+        conversationHistory: conversationHistory || [],
         userId,
         sessionApiKey,
       }),
@@ -348,8 +417,6 @@ async function processMessage(
   // Send order follow-up message if present
   if (followupMessage) {
     console.log(`[${corrId}] Sending order follow-up message`);
-    await sendWhatsApp(supabaseUrl, supabaseServiceKey, phoneNumber, followupMessage, null, sessionApiKey);
-    // Store follow-up in conversation history
     await supabase.from("conversations").insert({
       phone_number: phoneNumber,
       message: followupMessage,
@@ -358,6 +425,7 @@ async function processMessage(
       metadata: { type: "order_followup", correlationId: corrId },
       user_id: userId,
     });
+    await sendWhatsApp(supabaseUrl, supabaseServiceKey, phoneNumber, followupMessage, null, sessionApiKey);
   }
 
   mark("send_end");
@@ -393,7 +461,9 @@ async function handleWelcomeMessage(
   }
 
   const welcomeText: string = welcomeSettings?.value?.text || "";
-  const welcomeMediaUrls: string[] = welcomeSettings?.value?.media_urls || [];
+  const welcomeMediaUrls: string[] = Array.isArray(welcomeSettings?.value?.media_urls)
+    ? [...welcomeSettings.value.media_urls]
+    : [];
   const singleMedia = welcomeSettings?.value?.media_url;
   if (singleMedia && !welcomeMediaUrls.includes(singleMedia)) {
     welcomeMediaUrls.unshift(singleMedia);
@@ -401,8 +471,32 @@ async function handleWelcomeMessage(
 
   const welcomeSequence: Array<{ type: string; url?: string }> = welcomeSettings?.value?.welcome_sequence || [];
 
+  // Record welcome message in DB BEFORE sending so webhook fromMe recognizes it as bot-sent
+  if (welcomeText.trim()) {
+    await supabase.from("conversations").insert({
+      phone_number: phoneNumber,
+      message: welcomeText,
+      direction: "outbound",
+      message_type: welcomeMediaUrls.length > 0 ? "image" : "text",
+      metadata: { type: "welcome_message", correlationId: corrId },
+      user_id: userId,
+    });
+    console.log(`[${corrId}] Stored welcome message in conversation history`);
+  }
+
   mark("send_start");
-  if (welcomeSequence.length > 0) {
+  if (welcomeText.trim() && welcomeMediaUrls.length > 0) {
+    // Send logo/first media WITH welcomeText as caption in ONE unified branded message
+    try {
+      await sendWhatsApp(supabaseUrl, supabaseServiceKey, phoneNumber, welcomeText, welcomeMediaUrls[0], sessionApiKey);
+    } catch (mediaErr) {
+      console.warn(`[${corrId}] Captioned welcome media failed, falling back to text:`, (mediaErr as Error).message);
+      await sendWhatsApp(supabaseUrl, supabaseServiceKey, phoneNumber, welcomeText, null, sessionApiKey);
+    }
+    for (const extraUrl of welcomeMediaUrls.slice(1)) {
+      await sendWhatsAppMedia(supabaseUrl, supabaseServiceKey, phoneNumber, extraUrl, sessionApiKey);
+    }
+  } else if (welcomeSequence.length > 0) {
     for (const seqItem of welcomeSequence) {
       if (seqItem.type === "text" && welcomeText.trim()) {
         console.log(`[${corrId}] Sending welcome text (sequence)`);
@@ -421,18 +515,6 @@ async function handleWelcomeMessage(
     }
   }
   mark("send_end");
-
-  if (welcomeText.trim()) {
-    await supabase.from("conversations").insert({
-      phone_number: phoneNumber,
-      message: welcomeText,
-      direction: "outbound",
-      message_type: "text",
-      metadata: { type: "welcome_message", correlationId: corrId },
-      user_id: userId,
-    });
-    console.log(`[${corrId}] Stored welcome message in conversation history`);
-  }
 
   console.log(`[${corrId}] Welcome message sent, skipping AI for first message`);
   return true;

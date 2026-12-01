@@ -127,7 +127,7 @@ export default function Orders() {
     const headers = ["Order ID", "Customer Name", "Phone", "District", "Address", "Items", "Payment Method", "Status", "Total (LKR)", "Special Instructions", "Date"];
     const rows = orders.map((o) => {
       const items = Array.isArray(o.order_items)
-        ? (o.order_items as any[]).map((i: any) => `${i.name} x${i.quantity}`).join("; ")
+        ? (o.order_items as any[]).map((i: any) => `${i.name || i.product_name || "Custom Inquiry"} x${i.quantity}`).join("; ")
         : "";
       return [
         o.id.slice(0, 8),
@@ -390,7 +390,7 @@ export default function Orders() {
                     {(Array.isArray(selectedOrder.order_items) ? selectedOrder.order_items : []).map((item: any, index: number) => (
                       <div key={index} className="p-3 flex justify-between">
                         <div>
-                          <p className="font-medium">{item.name}</p>
+                          <p className="font-medium">{item.name || item.product_name || "Custom Inquiry"}</p>
                           {item.variations && (
                             <p className="text-sm text-muted-foreground">
                               {Object.entries(item.variations).map(([key, value]) => `${key}: ${value}`).join(", ")}

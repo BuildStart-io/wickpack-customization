@@ -328,8 +328,17 @@ export default function Conversations() {
 
       if (sessionError) throw sessionError;
 
+      await supabase.from("conversations").insert({
+        phone_number: selectedPhone,
+        message: replyText,
+        direction: "outbound",
+        message_type: "text",
+        metadata: { source: "dashboard" },
+        user_id: ownerId,
+      });
+
       const response = await fetch(
-        `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-whatsapp`,
+        `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-whatsapp-wickpack-customization`,
         {
           method: "POST",
           headers: {
@@ -348,14 +357,6 @@ export default function Conversations() {
         const errData = await response.json();
         throw new Error(errData.error || "Failed to send message");
       }
-
-      await supabase.from("conversations").insert({
-        phone_number: selectedPhone,
-        message: replyText,
-        direction: "outbound",
-        message_type: "text",
-        user_id: ownerId,
-      });
 
       setReplyText("");
       toast({ title: "Message sent" });

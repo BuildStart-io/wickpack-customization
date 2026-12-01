@@ -54,7 +54,8 @@ export default function Leads() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const { toast } = useToast();
-  const { effectiveUserId, isStaff, isGrowth, loading: planLoading } = useEffectivePlan();
+  const { effectiveUserId, isStaff, isGrowth, planTier, loading: planLoading } = useEffectivePlan();
+  const canAccessLeads = isGrowth || planTier === "pro";
 
   const [rows, setRows] = useState<LeadRow[]>([]);
   const [staff, setStaff] = useState<StaffOption[]>([]);
@@ -68,7 +69,7 @@ export default function Leads() {
   const isOwner = !isStaff;
 
   const load = useCallback(async () => {
-    if (!effectiveUserId || !isGrowth) {
+    if (!effectiveUserId || !canAccessLeads) {
       setLoading(false);
       return;
     }
@@ -263,7 +264,7 @@ export default function Leads() {
       const displayPhone = String(row.phone_number || "").split("@")[0];
       const message = `👤 NEW CUSTOMER ASSIGNED\n\nName: ${row.customer_name || "Unknown"}\nContact: ${displayPhone}\n\nPlease follow up with this customer.`;
 
-      await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-whatsapp`, {
+      await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-whatsapp-wickpack-customization`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
@@ -340,7 +341,7 @@ export default function Leads() {
     );
   }
 
-  if (!isGrowth) {
+  if (!canAccessLeads) {
     return (
       <DashboardLayout>
         <div className="max-w-xl mx-auto mt-10">

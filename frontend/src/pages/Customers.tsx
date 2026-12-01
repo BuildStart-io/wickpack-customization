@@ -126,7 +126,7 @@ export default function Customers() {
                           </TableCell>
                           <TableCell>
                             <Badge variant="secondary" className="mb-1">
-                              {order.order_items?.[0]?.product_name || "Custom Inquiry"}
+                              {order.order_items?.[0]?.name || order.order_items?.[0]?.product_name || "Custom Inquiry"}
                             </Badge>
                           </TableCell>
                           <TableCell className="text-muted-foreground">

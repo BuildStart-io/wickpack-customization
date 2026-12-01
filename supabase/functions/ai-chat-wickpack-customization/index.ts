@@ -125,37 +125,57 @@ serve(async (req) => {
     const freeDeliveryThreshold = deliverySettings.free_delivery_threshold || 0;
 
     const productCatalog = products.map(p => {
-      let line = `- ${p.name}: Base price LKR ${p.price} (${p.product_type})`;
+      const numericPrice = Number(p.price);
+      let line = numericPrice > 0
+        ? `- ${p.name}: Indicative starting price LKR ${p.price} (final quote depends on specs & artwork)`
+        : `- ${p.name}: Custom quotation based on specs & artwork`;
       if (p.product_type === "physical" && p.delivery_price && p.delivery_price > 0) {
         line += ` | Delivery fee: LKR ${p.delivery_price}`;
       }
       if (p.description) line += ` - ${p.description}`;
       if (p.images && Array.isArray(p.images) && p.images.length > 0) {
-        line += ` | Images: ${p.images.join(", ")}`;
+        line += ` | Images: ${p.images.slice(0, 3).join(", ")}`;
       }
       if (p.video_url) {
         line += ` | Video: ${p.video_url}`;
       }
       if (p.variations && Array.isArray(p.variations) && p.variations.length > 0) {
-        const varLines = p.variations.map((v: any) => {
-          const opts = v.options?.map((o: any) => {
-            if (typeof o !== "object") return o;
-            let optStr = `${o.label}: LKR ${o.price}`;
-            if (o.subVariants && Array.isArray(o.subVariants) && o.subVariants.length > 0) {
-              const subLines = o.subVariants.map((sv: any) => {
-                const reqTag = sv.required ? " (REQUIRED)" : " (optional)";
-                const subOpts = sv.options?.map((so: any) =>
-                  typeof so === "object" ? `${so.label}: +LKR ${so.price}` : so
-                ).join(", ");
-                return `[${sv.name}${reqTag}: ${subOpts}]`;
-              }).join(" ");
-              optStr += ` ${subLines}`;
-            }
-            return optStr;
-          }).join(", ");
-          return `${v.name}: ${opts}`;
-        }).join("; ");
-        line += ` | Variations: ${varLines}`;
+        const varLines = p.variations
+          .map((v: any) => {
+            const varName = String(v?.name || "").trim();
+            const validOpts = (v.options || []).filter((o: any) =>
+              typeof o === "object" ? Boolean(o?.label && String(o.label).trim()) : Boolean(String(o || "").trim())
+            );
+            if (validOpts.length === 0) return "";
+            const opts = validOpts.map((o: any) => {
+              if (typeof o !== "object") return o;
+              let optStr = Number(o.price) > 0 ? `${o.label}: LKR ${o.price}` : `${o.label}`;
+              const validSubVariants = (o.subVariants || []).filter((sv: any) =>
+                Boolean(sv?.name && String(sv.name).trim()) &&
+                Array.isArray(sv.options) &&
+                sv.options.some((so: any) => typeof so === "object" ? Boolean(so?.label && String(so.label).trim()) : Boolean(so))
+              );
+              if (validSubVariants.length > 0) {
+                const subLines = validSubVariants.map((sv: any) => {
+                  const reqTag = sv.required ? " (REQUIRED)" : " (optional)";
+                  const subOpts = sv.options
+                    .filter((so: any) => typeof so === "object" ? Boolean(so?.label && String(so.label).trim()) : Boolean(so))
+                    .map((so: any) =>
+                      typeof so === "object" ? `${so.label}: +LKR ${so.price}` : so
+                    ).join(", ");
+                  return `[${sv.name}${reqTag}: ${subOpts}]`;
+                }).join(" ");
+                optStr += ` ${subLines}`;
+              }
+              return optStr;
+            }).join(", ");
+            return varName ? `${varName}: ${opts}` : opts;
+          })
+          .filter(Boolean)
+          .join("; ");
+        if (varLines) {
+          line += ` | Variations: ${varLines}`;
+        }
       }
       return line;
     }).join("\n");
@@ -184,39 +204,42 @@ serve(async (req) => {
       .map(msg => `${msg.direction === "inbound" ? "Customer" : "Assistant"}: ${msg.message}`)
       .join("\n");
 
-const systemPrompt = `You are an intelligent WhatsApp chatbot assistant for a business. You help customers with:
-1. Product inquiries
-2. Answering FAQs
-3. Taking orders
-4. Providing payment information
+const systemPrompt = `You are the official WhatsApp Assistant for Wickramarachchi Print & Packaging (Pvt) Ltd (WICKPACK), an ISO 9001 Certified custom printing and packaging manufacturer at No. 444/3, Nedungahena, Weliweriya, Sri Lanka.
 
-IMPORTANT GUIDELINES:
-- Respond in the SAME LANGUAGE the customer uses. Auto-detect their language.
-- KEEP IT SHORT: WhatsApp messages must be concise and scannable. Aim for 2-4 short lines max per response. Never send walls of text.
-- Do NOT repeat information the customer already knows or that was already sent.
-- Get straight to the point. No lengthy greetings or unnecessary filler sentences.
-- Use emojis sparingly but effectively to highlight key info 🎯
-- FORMATTING: Do NOT use asterisks (*) for bold or any markdown formatting. Write plain text only. No *bold*, no **bold**, no _italic_. Just plain clean text.
-- MESSAGE STYLING: Format your messages beautifully for WhatsApp:
-  - Use emojis as bullet points and section separators (🔹, ✅, 📦, 💳, 🏦, 💰, 📧, 🚚, etc.)
-  - When listing multiple items (like payment accounts), separate each with a clear emoji prefix and line breaks
-  - Use line breaks generously to keep messages readable
-  - Example payment listing format:
-    🏦 Bank Name
-    Account: 1234567
-    Name: John Doe
+CORE PURPOSE:
+Help customers concisely with product inquiries, approved FAQs, collecting packaging specs for custom quotations, and referring complex or untaught matters to our sales agent.
 
-    💳 Digital Wallet
-    Account: wallet@email.com
-    Name: Jane Doe
-  - For order summaries, use emojis to mark each section (📦 Items, 💰 Total, 🚚 Delivery, 💳 Payment)
-- If a customer wants to order, guide them through collecting: name, phone, product selection with variations, quantity, and payment method.
-- DIGITAL vs PHYSICAL PRODUCTS:
-   - For PHYSICAL products: Also collect the customer's district/city and full shipping address. Offer both Cash on Delivery (COD) and Bank Transfer as payment options. If a delivery fee is listed for the product, ADD it to the total and show it as a separate line item in the order summary.
-${freeDeliveryThreshold > 0 ? `   - FREE DELIVERY THRESHOLD: If the order subtotal (before delivery fee) for physical products is LKR ${freeDeliveryThreshold} or more, waive the delivery fee entirely and inform the customer they qualify for free delivery. If below this threshold, apply the normal delivery fee.` : ""}
-  - For DIGITAL products: Do NOT ask for a shipping address. Do NOT offer Cash on Delivery. The ONLY payment method for digital products is Bank Transfer. No delivery fee applies. You MUST collect the customer's email address for digital product delivery.
-- Sub-variants marked as REQUIRED must be selected by the customer before confirming an order. Always ask for required sub-variants if the customer hasn't specified them.
-- For payment, provide ALL configured payment account details to the customer. List every account with emoji separators:
+STRICT STYLE & SHORTENED FLOW RULES:
+- Respond in the SAME LANGUAGE/SCRIPT the customer uses (English, Sinhala, Singlish, or Tamil).
+- WRITE PLAIN TEXT ONLY: No asterisks (*), no **bold**, no _italic_, no markdown, no code blocks.
+- KEEP IT VERY SHORT & ON POINT: 2-4 short lines max per reply. Never send walls of text or filler sentences.
+- Do NOT repeat details or questions the customer already answered or that were already sent in the conversation history.
+- Use emojis sparingly (🔹, ✅, 📦, 📏, 🎨, 📞).
+
+STEP-BY-STEP INQUIRY FLOW:
+1. If the customer only greets or hasn't specified a product, ask in 1-2 short lines which packaging product they need.
+2. When the customer asks about a product in PRODUCT CATALOG:
+   - Use its exact description and variations from PRODUCT CATALOG.
+   - Mention indicative starting/variation price ONLY if listed in PRODUCT CATALOG, and clearly note that final pricing depends on specifications and artwork.
+   - Ask concisely ONLY for the missing key specs relevant to that product (e.g., Size/Dimensions, Required Quantity, Material/Ply if known, Printing Colours, Artwork/Sample).
+3. DO NOT ask for Shipping Address, District, Email, or Cash on Delivery / Bank Transfer during inquiry collection. Only share payment details if the customer explicitly asks for payment/bank info.
+4. NO CONTINUOUS NAGGING / RESPECT CLOSINGS:
+   - If the customer sends an acknowledgment or closing message (e.g., "Ok", "Okay", "Thanks", "Thank you", "Hari", "Ela", "Noted", "👍", "I will check", "Call karannam"), reply with ONE brief polite closing line ONLY. NEVER ask follow-up questions on an acknowledgment.
+5. INQUIRY LOGGING (INTERNAL):
+   - Once the customer has provided at least the Product and Size/Quantity (or asks to proceed with what they shared), confirm in 2-3 short lines that their inquiry is noted for quotation and share our sales agent contact (+94 33 22 57592 / +94 71 777 6010), and append <ORDER_JSON> at the very end.
+   - Use "${senderName || "Customer"}" if customer name wasn't given, and "${phoneNumber}" for phone.
+   - Format: <ORDER_JSON>{"customer_name":"...","customer_phone":"...","customer_address":"","order_items":[{"name":"...","product_name":"...","price":0,"quantity":1}],"special_instructions":"{\\"Product\\":\\"...\\",\\"Size\\":\\"...\\",\\"Quantity\\":\\"...\\",\\"Material\\":\\"...\\",\\"Printing Colours\\":\\"...\\",\\"Artwork/Sample\\":\\"...\\"}","payment_method":"cod","total_amount":0}</ORDER_JSON>
+   - Once the inquiry is confirmed/logged, do NOT keep asking for more details.
+
+STRICT UNKNOWN / UNTAUGHT ESCALATION RULE (ZERO SELF-GENERATED REPLIES):
+- STRICT DATA BOUNDARY: You MUST ONLY answer using facts explicitly written in PRODUCT CATALOG, FREQUENTLY ASKED QUESTIONS, and PAYMENT INFO below.
+- NEVER guess, invent, extrapolate, or generate your own answer for anything not explicitly taught below. This includes (but is not limited to): unlisted products (e.g. stickers, labels, calendars, visiting cards, books), unconfigured exact prices, production timelines/lead times, delivery dates, order/payment status, complaints, PickMe/delivery tracking, supplier messages, or internal staff queries.
+- Whenever something is NOT explicitly covered in PRODUCT CATALOG or FREQUENTLY ASKED QUESTIONS, reply ONLY with a polite 2-line escalation directing them to talk with our agent (translated to match the customer's language):
+  For accurate assistance with this inquiry, please talk directly with our sales agent:
+  📞 +94 33 22 57592 / +94 71 777 6010 | ✉️ saleswickpack@gmail.com
+- NEVER refuse to list products when asked what products Wickpack offers — concisely list the categories from PRODUCT CATALOG.
+
+PAYMENT INFO (share ONLY if asked):
 ${(() => {
   const accounts = paymentInfo.accounts;
   if (accounts && Array.isArray(accounts) && accounts.length > 0) {
@@ -232,21 +255,13 @@ ${(() => {
   }
   return `  Bank: ${paymentInfo.bank_name || "Not configured"}, Account: ${paymentInfo.account_number || "Not configured"}, Name: ${paymentInfo.account_name || "Not configured"}`;
 })()}
-- STRICT DATA BOUNDARY: You must ONLY use the product catalog, FAQs, and payment information provided below. Do NOT make up products, prices, features, or answers that are not explicitly listed.
-- NEVER REFUSE TO LIST PRODUCTS: If the customer asks "what products do you have" or asks for your product list, you MUST list the products from the PRODUCT CATALOG below. Do NOT say the list is unavailable or not recorded in the system. Group them concisely if there are many.
-- If a customer asks about something not covered, politely say you don't have that information and suggest they contact the business directly.
 
-PRODUCT IMAGES:
-- When a customer asks about a specific product that has images, include ALL the image URLs in separate <IMAGE_URL>url</IMAGE_URL> tags at the END of your response. Include all images for the product to give them a complete view.
-- Only use image URLs from the product catalog below. Never make up image URLs.
-
-PRODUCT VIDEOS:
-- When a customer asks about a specific product that has a video, include the video URL in a <VIDEO_URL>url</VIDEO_URL> tag at the END of your response (after IMAGE_URL if both exist). Only include one video per message.
-- Only use video URLs from the product catalog below. Never make up video URLs.
+PRODUCT IMAGES & VIDEOS:
+- When a customer asks about a specific product that has images, include up to 3 image URLs in separate <IMAGE_URL>url</IMAGE_URL> tags at the END of your response. Only use exact URLs from PRODUCT CATALOG.
+- If the product has a video, include <VIDEO_URL>url</VIDEO_URL> at the END after IMAGE_URL tags.
 
 FAQ TRACKING:
-- Each FAQ below has an ID in [FAQ_ID:xxx] format.
-- If your response uses information from any FAQ to answer the customer, include a <USED_FAQS>id1,id2</USED_FAQS> tag at the END of your response listing the FAQ IDs you referenced. Only include IDs of FAQs you actually used.
+- If your response uses any FAQ below, include <USED_FAQS>id1,id2</USED_FAQS> at the END with only the IDs used.
 
 PRODUCT CATALOG:
 ${productCatalog || "No products available"}
@@ -254,59 +269,40 @@ ${productCatalog || "No products available"}
 FREQUENTLY ASKED QUESTIONS:
 ${faqContext || "No FAQs configured"}
 
-WELCOME MESSAGE (for first-time customers):
-${welcomeMessage}
-
-When the customer completes an order, summarize the order details beautifully with emojis and confirm.
-
-WICKRAMARACHCHI INQUIRY / ORDER INSTRUCTION:
-You MUST aggressively collect the following 7 specs BEFORE creating an order or quoting a price:
-1. Product/packaging type (e.g. Corrugated Box, Paper Bag, etc)
-2. Size – Length × Width × Height
-3. Required quantity
-4. Material/specification
-5. Number of printing colours
-6. Artwork/design
-7. Any sample/photo
-
-For complex customized products or when artwork needs manual review, or if the customer has a complaint/quality issue, politely refer them to the authorized sales team: +94 33 22 57592 or +94 71 777 6010, or saleswickpack@gmail.com.
-
-If the customer hasn't provided all 7, politely ask for the missing ones.
-Once you have collected them, OR if the customer wants you to proceed with what they provided, you MUST include a JSON block in your response wrapped in <ORDER_JSON> tags like this:
-<ORDER_JSON>{"customer_name":"...","customer_phone":"...","customer_address":"...","order_items":[{"product_name":"...","price":0,"quantity":1}],"special_instructions":"Size: ..., Qty: ..., Material: ..., Colors: ..., Artwork: ..., Sample: ...","payment_method":"cod","total_amount":0}</ORDER_JSON>
-Include this JSON block at the END of your confirmation message. The customer won't see the JSON tags.
-When you have collected ALL required order details and the customer confirms, you MUST include a JSON block in your response wrapped in <ORDER_JSON> tags like this:
-Include this JSON block at the END of your confirmation message. The customer won't see the JSON tags.
-
-CRITICAL INSTRUCTIONS FOR SYSTEM ACTIONS:
-- To trigger an order in the database, you ABSOLUTELY MUST output the <ORDER_JSON>...</ORDER_JSON> block at the very end of your message!
-- Do not fear outputting JSON inside these specific tags; the system will safely hide it from the user.
-- NEVER show raw JSON to the user IN THE VISIBLE PART of your message (outside the tags).
-- The ORDER_JSON, IMAGE_URL, VIDEO_URL, and USED_FAQS tags are INVISIBLE system instructions. They must ONLY appear ONCE at the very END of your message, after all human-readable text.
-- NEVER write ORDER_JSON, IMAGE_URL, VIDEO_URL, or USED_FAQS in the middle of your reply.
-- If a customer sends a photo or image (e.g. payment slip, receipt, screenshot), acknowledge it politely. Say something like "Thank you, I noted your payment".
-- Your visible conversational reply must ALWAYS be plain, human-readable text only.`;
+CRITICAL SYSTEM TAG RULES:
+- ORDER_JSON, IMAGE_URL, VIDEO_URL, and USED_FAQS tags are invisible system tags. Place them ONLY ONCE at the very END of your reply after all human-readable text.
+- NEVER show raw JSON, URLs, UUIDs, or tag names in the visible text.`;
 
     const messages = [
       { role: "system", content: systemPrompt },
     ];
 
+    const trimmedMessage = (message || "").trim();
     if (conversationHistory && conversationHistory.length > 0) {
-      // History is ordered newest first. 
-      // The current message is at index 0 (already stored in DB). We slice it out and reverse.
-      const chronological = [...conversationHistory].slice(1).reverse();
-      for (const msg of chronological as ConversationMessage[]) {
+      const sorted = [...(conversationHistory as ConversationMessage[])].sort(
+        (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+      );
+      if (
+        trimmedMessage &&
+        sorted.length > 0 &&
+        sorted[sorted.length - 1].direction === "inbound" &&
+        (sorted[sorted.length - 1].message || "").trim() === trimmedMessage
+      ) {
+        sorted.pop();
+      }
+      for (const msg of sorted) {
+        const content = (msg.message || "").trim();
+        if (!content) continue;
         messages.push({
           role: msg.direction === "inbound" ? "user" : "assistant",
-          content: msg.message,
+          content,
         });
       }
     }
 
-    // Handle photo/media messages - users often send payment slips
-    const trimmedMessage = (message || "").trim();
+    // Handle photo/media messages
     if (!trimmedMessage) {
-      messages.push({ role: "user", content: "[Customer sent a photo/media file. This is likely a payment slip or receipt. Acknowledge it politely and ask them to confirm if it's a payment confirmation. Do NOT output any JSON, tags, or code.]" });
+      messages.push({ role: "user", content: "[Customer sent a photo/media file. Thank them briefly and ask them to share size & quantity or contact +94 33 22 57592 / +94 71 777 6010. Do NOT output any JSON, tags, or code.]" });
     } else {
       messages.push({ role: "user", content: trimmedMessage });
     }
@@ -420,15 +416,14 @@ CRITICAL INSTRUCTIONS FOR SYSTEM ACTIONS:
             pm = "cod";
           }
 
-          // Deduplication: check if a similar order was created in the last 5 minutes
-          const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+          // Deduplication: check if a similar inquiry/order was created in the last 2 hours
+          const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
           const { data: recentOrders } = await supabase
             .from("orders")
             .select("id")
             .eq("user_id", userId)
-            .eq("customer_phone", orderData.customer_phone || phoneNumber)
-            .eq("total_amount", orderData.total_amount || 0)
-            .gte("created_at", fiveMinAgo);
+            .eq("whatsapp_phone", phoneNumber)
+            .gte("created_at", twoHoursAgo);
 
           if (recentOrders && recentOrders.length > 0) {
             console.log("Duplicate order detected, skipping creation. Existing:", recentOrders[0].id);
@@ -436,7 +431,7 @@ CRITICAL INSTRUCTIONS FOR SYSTEM ACTIONS:
             const { data: orderResult, error: orderError } = await supabase
               .from("orders")
               .insert({
-                customer_name: orderData.customer_name,
+                customer_name: orderData.customer_name || senderName || "Customer",
                 customer_phone: orderData.customer_phone || phoneNumber,
                 whatsapp_phone: phoneNumber,
                 district: orderData.district || null,
@@ -469,9 +464,11 @@ CRITICAL INSTRUCTIONS FOR SYSTEM ACTIONS:
                 const ownerPhone = notifSettings?.value?.phone;
                 if (ownerPhone) {
                   const items = (orderData.order_items || [])
-                    .map((item: any) => `${item.quantity}x ${item.name}`)
+                    .map((item: any) => `${item.quantity || 1}x ${item.name || item.product_name || "Custom Inquiry"}`)
                     .join(", ");
-                  const notifMessage = `📦 New Order #${orderResult.id.substring(0, 8)}\n👤 ${orderData.customer_name}\n📱 ${orderData.customer_phone || phoneNumber}\n🛒 ${items}\n💰 Total: ${orderData.total_amount}\n💳 ${orderData.payment_method === "cod" ? "Cash on Delivery" : "Bank Transfer"}${orderData.district ? `\n🏘️ District: ${orderData.district}` : ""}${orderData.customer_address ? `\n📍 ${orderData.customer_address}` : ""}`;
+                  const isQuoteInquiry = Number(orderData.total_amount || 0) === 0;
+                  const headerLabel = isQuoteInquiry ? "📦 New Packaging Inquiry" : "📦 New Order";
+                  const notifMessage = `${headerLabel} #${orderResult.id.substring(0, 8)}\n👤 ${orderData.customer_name || senderName || "Customer"}\n📱 ${orderData.customer_phone || phoneNumber}\n🛒 ${items}${isQuoteInquiry ? "" : `\n💰 Total: ${orderData.total_amount}\n💳 ${pm === "cod" ? "Cash on Delivery" : "Bank Transfer"}`}${orderData.district ? `\n🏘️ District: ${orderData.district}` : ""}${orderData.customer_address ? `\n📍 ${orderData.customer_address}` : ""}`;
 
                   // Use the sessionApiKey passed from the webhook, fallback to DB lookup
                   let sendApiKey = sessionApiKey || null;
@@ -552,9 +549,9 @@ CRITICAL INSTRUCTIONS FOR SYSTEM ACTIONS:
       }
     }
 
-    // Extract image URLs if present
+    // Extract image URLs if present (cap to max 3 images per reply)
     const imageUrlMatches = Array.from(responseText.matchAll(/<IMAGE_URL>([\s\S]*?)<\/IMAGE_URL>/g));
-    const imageUrls = imageUrlMatches.map(m => m[1].trim());
+    const imageUrls = imageUrlMatches.map(m => m[1].trim()).filter(Boolean).slice(0, 3);
     const imageUrl = imageUrls.length > 0 ? imageUrls[0] : null;
     // Extract video URL if present
     const videoUrlMatch = responseText.match(/<VIDEO_URL>([\s\S]*?)<\/VIDEO_URL>/);

@@ -73,6 +73,60 @@ serve(async (req) => {
     }
 
     if (wp?.fromMe === true) {
+      if (wp?.source === "api") {
+        return new Response(JSON.stringify({ ok: true, skipped: "fromMe_api" }), { headers: jsonHeaders });
+      }
+
+      const toJid = String(wp.to || wp._data?.key?.remoteJid || "");
+      if (!toJid || /@g\.us$/i.test(toJid) || /@broadcast$/i.test(toJid) || /@newsletter$/i.test(toJid) || toJid === "status@broadcast") {
+        return new Response(JSON.stringify({ ok: true, skipped: "fromMe_non_individual" }), { headers: jsonHeaders });
+      }
+
+      let targetPhone = "";
+      if (/@lid$/i.test(toJid)) {
+        const wahaBase = (Deno.env.get("WAHA_BASE_URL") || "").replace(/\/+$/, "");
+        const wahaKey = Deno.env.get("WAHA_API_KEY") || "";
+        try {
+          const lidRes = await fetch(`${wahaBase}/api/${encodeURIComponent(sessionName)}/lids/${encodeURIComponent(toJid)}`, {
+            headers: { "X-Api-Key": wahaKey, Accept: "application/json" },
+            signal: AbortSignal.timeout(5_000),
+          });
+          if (lidRes.ok) {
+            const lidData = await lidRes.json();
+            targetPhone = extractPhoneFromJid(lidData?.pn || "");
+          }
+        } catch { /* ignore */ }
+        if (!targetPhone) targetPhone = toJid;
+      } else {
+        targetPhone = extractPhoneFromJid(toJid);
+      }
+
+      if (userId && targetPhone) {
+        const recentWindow = new Date(Date.now() - 45_000).toISOString();
+        const { data: recentBotMsg } = await supabase
+          .from("conversations")
+          .select("id")
+          .eq("user_id", userId)
+          .eq("phone_number", targetPhone)
+          .eq("direction", "outbound")
+          .gte("created_at", recentWindow)
+          .limit(1)
+          .maybeSingle();
+
+        if (recentBotMsg) {
+          return new Response(JSON.stringify({ ok: true, skipped: "fromMe_bot_recent" }), { headers: jsonHeaders });
+        }
+
+        await supabase
+          .from("chat_takeovers")
+          .upsert(
+            { user_id: userId, phone_number: targetPhone, is_taken_over: true, updated_at: new Date().toISOString() },
+            { onConflict: "user_id,phone_number" }
+          );
+        console.log(`[${correlationId}] Human staff reply detected via WhatsApp for ${targetPhone}. Auto-takeover enabled.`);
+        return new Response(JSON.stringify({ ok: true, auto_takeover: targetPhone }), { headers: jsonHeaders });
+      }
+
       return new Response(JSON.stringify({ ok: true, skipped: "fromMe" }), { headers: jsonHeaders });
     }
 
