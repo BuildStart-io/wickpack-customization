@@ -416,17 +416,31 @@ CRITICAL SYSTEM TAG RULES:
             pm = "cod";
           }
 
-          // Deduplication: check if a similar inquiry/order was created in the last 2 hours
-          const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+          // Deduplication: check if the SAME product & specs inquiry was created in the last 30 minutes
+          const thirtyMinAgo = new Date(Date.now() - 30 * 60 * 1000).toISOString();
           const { data: recentOrders } = await supabase
             .from("orders")
-            .select("id")
+            .select("id, order_items, special_instructions")
             .eq("user_id", userId)
             .eq("whatsapp_phone", phoneNumber)
-            .gte("created_at", twoHoursAgo);
+            .gte("created_at", thirtyMinAgo);
 
-          if (recentOrders && recentOrders.length > 0) {
-            console.log("Duplicate order detected, skipping creation. Existing:", recentOrders[0].id);
+          const newItemName = String(
+            orderData.order_items?.[0]?.name || orderData.order_items?.[0]?.product_name || ""
+          ).trim().toLowerCase();
+          const newItemQty = Number(orderData.order_items?.[0]?.quantity || 0);
+          const newSpecs = String(orderData.special_instructions || "").trim().toLowerCase();
+
+          const duplicateOrder = (recentOrders || []).find((ro: any) => {
+            const oldItem = Array.isArray(ro.order_items) ? ro.order_items[0] : null;
+            const oldName = String(oldItem?.name || oldItem?.product_name || "").trim().toLowerCase();
+            const oldQty = Number(oldItem?.quantity || 0);
+            const oldSpecs = String(ro.special_instructions || "").trim().toLowerCase();
+            return oldName === newItemName && (oldSpecs === newSpecs || oldQty === newItemQty);
+          });
+
+          if (duplicateOrder) {
+            console.log("Duplicate order detected, skipping creation. Existing:", duplicateOrder.id);
           } else {
             const { data: orderResult, error: orderError } = await supabase
               .from("orders")
@@ -468,7 +482,28 @@ CRITICAL SYSTEM TAG RULES:
                     .join(", ");
                   const isQuoteInquiry = Number(orderData.total_amount || 0) === 0;
                   const headerLabel = isQuoteInquiry ? "📦 New Packaging Inquiry" : "📦 New Order";
-                  const notifMessage = `${headerLabel} #${orderResult.id.substring(0, 8)}\n👤 ${orderData.customer_name || senderName || "Customer"}\n📱 ${orderData.customer_phone || phoneNumber}\n🛒 ${items}${isQuoteInquiry ? "" : `\n💰 Total: ${orderData.total_amount}\n💳 ${pm === "cod" ? "Cash on Delivery" : "Bank Transfer"}`}${orderData.district ? `\n🏘️ District: ${orderData.district}` : ""}${orderData.customer_address ? `\n📍 ${orderData.customer_address}` : ""}`;
+
+                  let specsSummary = "";
+                  if (orderData.special_instructions) {
+                    const rawSpecs = String(orderData.special_instructions).trim();
+                    try {
+                      const parsedSpecs = rawSpecs.startsWith("{") ? JSON.parse(rawSpecs) : null;
+                      if (parsedSpecs && typeof parsedSpecs === "object") {
+                        const lines = Object.entries(parsedSpecs)
+                          .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== "")
+                          .map(([k, v]) => `  • ${k}: ${v}`);
+                        if (lines.length > 0) {
+                          specsSummary = `\n📋 Specifications:\n${lines.join("\n")}`;
+                        }
+                      } else {
+                        specsSummary = `\n📋 Specifications: ${rawSpecs}`;
+                      }
+                    } catch {
+                      specsSummary = `\n📋 Specifications: ${rawSpecs}`;
+                    }
+                  }
+
+                  const notifMessage = `${headerLabel} #${orderResult.id.substring(0, 8)}\n👤 ${orderData.customer_name || senderName || "Customer"}\n📱 ${orderData.customer_phone || phoneNumber}\n🛒 ${items}${specsSummary}${isQuoteInquiry ? "" : `\n💰 Total: ${orderData.total_amount}\n💳 ${pm === "cod" ? "Cash on Delivery" : "Bank Transfer"}`}${orderData.district ? `\n🏘️ District: ${orderData.district}` : ""}${orderData.customer_address ? `\n📍 ${orderData.customer_address}` : ""}`;
 
                   // Use the sessionApiKey passed from the webhook, fallback to DB lookup
                   let sendApiKey = sessionApiKey || null;

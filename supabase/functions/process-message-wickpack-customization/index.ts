@@ -229,18 +229,29 @@ async function processMessage(
     return;
   }
 
-  // 3c. Rapid Loop Circuit Breaker (>= 4 outbound messages within 2 minutes -> auto-takeover)
+  // 3c. Rapid Loop Circuit Breaker (>= 6 outbound msgs in 60s OR 3 identical consecutive outbound msgs in 2m)
   const twoMinAgo = new Date(Date.now() - 2 * 60 * 1000).toISOString();
-  const { count: recentOutboundCount } = await supabase
+  const sixtySecAgoMs = Date.now() - 60 * 1000;
+  const { data: recentOutbounds } = await supabase
     .from("conversations")
-    .select("id", { count: "exact", head: true })
+    .select("message, created_at")
     .eq("user_id", userId)
     .eq("phone_number", phoneNumber)
     .eq("direction", "outbound")
-    .gte("created_at", twoMinAgo);
+    .gte("created_at", twoMinAgo)
+    .order("created_at", { ascending: false })
+    .limit(10);
 
-  if ((recentOutboundCount || 0) >= 4) {
-    console.warn(`[${corrId}] Rapid loop protection triggered for ${phoneNumber} (${recentOutboundCount} outbound msgs in 2m). Enabling auto-takeover.`);
+  const recentList = recentOutbounds || [];
+  const last60sCount = recentList.filter((m: any) => new Date(m.created_at).getTime() >= sixtySecAgoMs).length;
+  const has3Identical =
+    recentList.length >= 3 &&
+    recentList[0].message &&
+    recentList[0].message === recentList[1].message &&
+    recentList[1].message === recentList[2].message;
+
+  if (last60sCount >= 6 || has3Identical) {
+    console.warn(`[${corrId}] Rapid loop protection triggered for ${phoneNumber} (60s_cnt=${last60sCount}, identical3=${has3Identical}). Enabling auto-takeover.`);
     await supabase
       .from("chat_takeovers")
       .upsert(
