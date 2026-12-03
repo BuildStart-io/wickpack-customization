@@ -477,7 +477,7 @@ async function handleWelcomeMessage(
       phone_number: phoneNumber,
       message: welcomeText,
       direction: "outbound",
-      message_type: welcomeMediaUrls.length > 0 ? "image" : "text",
+      message_type: "text",
       metadata: { type: "welcome_message", correlationId: corrId },
       user_id: userId,
     });
@@ -485,18 +485,7 @@ async function handleWelcomeMessage(
   }
 
   mark("send_start");
-  if (welcomeText.trim() && welcomeMediaUrls.length > 0) {
-    // Send logo/first media WITH welcomeText as caption in ONE unified branded message
-    try {
-      await sendWhatsApp(supabaseUrl, supabaseServiceKey, phoneNumber, welcomeText, welcomeMediaUrls[0], sessionApiKey);
-    } catch (mediaErr) {
-      console.warn(`[${corrId}] Captioned welcome media failed, falling back to text:`, (mediaErr as Error).message);
-      await sendWhatsApp(supabaseUrl, supabaseServiceKey, phoneNumber, welcomeText, null, sessionApiKey);
-    }
-    for (const extraUrl of welcomeMediaUrls.slice(1)) {
-      await sendWhatsAppMedia(supabaseUrl, supabaseServiceKey, phoneNumber, extraUrl, sessionApiKey);
-    }
-  } else if (welcomeSequence.length > 0) {
+  if (welcomeSequence.length > 0) {
     for (const seqItem of welcomeSequence) {
       if (seqItem.type === "text" && welcomeText.trim()) {
         console.log(`[${corrId}] Sending welcome text (sequence)`);
@@ -507,11 +496,11 @@ async function handleWelcomeMessage(
       }
     }
   } else {
-    if (welcomeText.trim()) {
-      await sendWhatsApp(supabaseUrl, supabaseServiceKey, phoneNumber, welcomeText, null, sessionApiKey);
-    }
     for (const mediaUrl of welcomeMediaUrls) {
       await sendWhatsAppMedia(supabaseUrl, supabaseServiceKey, phoneNumber, mediaUrl, sessionApiKey);
+    }
+    if (welcomeText.trim()) {
+      await sendWhatsApp(supabaseUrl, supabaseServiceKey, phoneNumber, welcomeText, null, sessionApiKey);
     }
   }
   mark("send_end");
