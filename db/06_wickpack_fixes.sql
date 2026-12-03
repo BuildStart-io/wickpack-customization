@@ -13,7 +13,7 @@ VALUES (
   'b9de89fc-02b8-4db0-bfde-3d5e7750579c',
   'welcome_message',
   '{
-    "text": "Welcome to Wickramarachchi Print & Packaging (Pvt) Ltd (ISO 9001 Certified) 📦\n\nWhich packaging product do you need today? (e.g., Corrugated Boxes, Paper Bags, Zipper Pouches, Cake/Food Boxes, Courier or Garment Bags)\n\nShare your product & specs for a quick quote, or call +94 33 22 57592 / +94 71 777 6010.",
+    "text": "Hello! Welcome to Wickramarachchi Print & Packaging (Pvt) Ltd!\nWe are an ISO 9001 Certified company in Sri Lanka.\n\nThank you for reaching out to us. How can we help you today?\nPlease share the packaging product you need, along with your size and quantity, for a quick quotation.\n\nHotline: +94 33 22 57592 / +94 71 777 6010\nEmail: saleswickpack@gmail.com",
     "media_url": null,
     "media_urls": [
       "https://supabase.buildstart.io/storage/v1/object/public/biz-b9de89fc-02b8-4db0-bfde-3d5e7750579c/welcome/45e5098f-65af-4aad-97ed-05219e1699e7.jpg"
